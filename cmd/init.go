@@ -39,17 +39,11 @@ var initCmd = &cobra.Command{
 			return err
 		}
 		if initInstall {
-			profile := shell.ProfileHint(sh)
-			if profile == "" {
-				return fmt.Errorf("unknown shell")
-			}
-			f, err := os.OpenFile(profile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+			profile, err := shell.EnsureProfile(sh)
 			if err != nil {
 				return err
 			}
-			defer f.Close()
-			_, err = f.WriteString("\n" + shell.Snippet(sh) + "\n")
-			return err
+			fmt.Fprintf(os.Stderr, "Updated %s\n", profile)
 		}
 		return nil
 	},

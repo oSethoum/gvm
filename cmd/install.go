@@ -183,7 +183,9 @@ var installCmd = &cobra.Command{
 			if err := shim.SetActive(ver); err != nil {
 				return err
 			}
-			_ = shell.ApplyEnv(ver)
+			if err := shell.ApplyEnv(ver); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not update shell profile: %v\n", err)
+			}
 			fmt.Printf("Set as active: %s\n", ver)
 			fmt.Println("Restart terminals/IDEs for PATH changes to take effect.")
 		} else {

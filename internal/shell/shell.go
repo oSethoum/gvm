@@ -11,10 +11,20 @@ import (
 	"github.com/osethoum/gvm/internal/paths"
 )
 
+const (
+	snippetStart = "# >>> gvm >>>"
+	snippetEnd   = "# <<< gvm <<<"
+)
+
 // ApplyEnv updates user-level environment variables (no admin required).
 func ApplyEnv(v string) error {
 	if runtime.GOOS != "windows" {
-		// On Unix, env is managed via shell init snippets.
+		// On Unix, environment variables are provided by the shell snippet.
+		// Make sure it is present in the user's profile automatically.
+		if sh := DetectShell(); sh != "" {
+			_, err := EnsureProfile(sh)
+			return err
+		}
 		return nil
 	}
 	goroot := paths.VersionDir(v)
@@ -76,6 +86,7 @@ func Snippet(sh string) string {
 	switch sh {
 	case "powershell", "pwsh":
 		return fmt.Sprintf(`# gvm
+%s
 $env:GVM_ROOT = "%s"
 $env:PATH = "%s;" + $env:PATH
 $gvmBin = if (Get-Command gvm.exe -ErrorAction SilentlyContinue) { (Get-Command gvm.exe).Source } else { "gvm" }
@@ -90,26 +101,92 @@ function gvm {
         $env:PATH = "$env:GOBIN;$env:GVM_ROOT\shims;" + $env:PATH
     }
 }
-`, root, shims)
+%s
+`, snippetStart, root, shims, snippetEnd)
 	case "bash", "zsh":
 		return fmt.Sprintf(`# gvm
+%s
 export GVM_ROOT="%s"
-export PATH="%s:$PATH"
+case ":$PATH:" in
+    *":$GVM_ROOT/shims:"*) ;;
+    *) export PATH="$GVM_ROOT/shims:$PATH" ;;
+esac
+if command -v gvm >/dev/null 2>&1; then
+    eval "$(command gvm env 2>/dev/null)"
+fi
 gvm() {
-    "%s/gvm" "$@"
-    if [ $? -eq 0 ] && echo "$*" | grep -q "use"; then
-        eval $("${GVM_ROOT}/gvm" env)
-    fi
+    command gvm "$@"
+    local _gvm_status=$?
+    case "$*" in
+        use*|install*) [ "$_gvm_status" -eq 0 ] && eval "$(command gvm env 2>/dev/null)" ;;
+    esac
+    return "$_gvm_status"
 }
-`, root, shims, root)
+%s
+`, snippetStart, root, snippetEnd)
 	case "fish":
 		return fmt.Sprintf(`# gvm
+%s
 set -gx GVM_ROOT "%s"
-set -gx PATH "%s" $PATH
-`, root, shims)
+if not contains -- "$GVM_ROOT/shims" $PATH
+    set -gx PATH "$GVM_ROOT/shims" $PATH
+end
+%s
+`, snippetStart, root, snippetEnd)
 	default:
 		return fmt.Sprintf("# unsupported shell %s\nexport PATH=\"%s:$PATH\"\n", sh, shims)
 	}
+}
+
+// DetectShell returns the user's current shell name.
+func DetectShell() string {
+	sh := strings.ToLower(filepath.Base(os.Getenv("SHELL")))
+	switch sh {
+	case "zsh", "bash", "fish", "pwsh", "powershell":
+		return sh
+	}
+	// macOS defaults to zsh, even when SHELL is not exported.
+	if runtime.GOOS == "darwin" {
+		return "zsh"
+	}
+	return ""
+}
+
+// EnsureProfile appends the gvm shell snippet to sh's profile if it is not
+// already there. It returns the profile path that was checked.
+func EnsureProfile(sh string) (string, error) {
+	profile := ProfileHint(sh)
+	if profile == "" {
+		return "", fmt.Errorf("unsupported shell %q", sh)
+	}
+	data, err := os.ReadFile(profile)
+	if err != nil && !os.IsNotExist(err) {
+		return profile, err
+	}
+	if hasSnippet(string(data)) {
+		return profile, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(profile), 0755); err != nil {
+		return profile, err
+	}
+	f, err := os.OpenFile(profile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return profile, err
+	}
+	defer f.Close()
+	prefix := ""
+	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+		prefix = "\n"
+	}
+	_, err = f.WriteString(prefix + Snippet(sh) + "\n")
+	return profile, err
+}
+
+func hasSnippet(data string) bool {
+	// snippetStart identifies the current format; "# gvm" is the legacy
+	// single-line marker written by older gvm versions.
+	return strings.Contains(data, snippetStart) || strings.Contains(data, "\n# gvm\n") ||
+		strings.HasPrefix(data, "# gvm\n")
 }
 
 func ProfileHint(sh string) string {

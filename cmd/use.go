@@ -78,7 +78,9 @@ var useCmd = &cobra.Command{
 		if err := shim.SetActive(resolved); err != nil {
 			return err
 		}
-		_ = shell.ApplyEnv(resolved)
+		if err := shell.ApplyEnv(resolved); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not update shell profile: %v\n", err)
+		}
 		fmt.Printf("Now using Go %s\nGOROOT=%s\nGOPATH=%s\n", resolved, paths.VersionDir(resolved), paths.GopathDir(resolved))
 		fmt.Println("Restart terminals/IDEs for PATH changes to take effect.")
 		return nil

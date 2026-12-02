@@ -52,16 +52,21 @@ gvm update             # update gvm to the latest release
 
 ## Shell integration
 
+`gvm install` and `gvm use` add the shell integration to your profile
+automatically (for example `~/.zshrc` on macOS) if it is not already there.
+
+You can also do it explicitly:
+
 PowerShell:
 ```powershell
-gvm init powershell | Out-File -Append $PROFILE
+gvm init powershell --install
 . $PROFILE
 ```
 
 Bash/Zsh:
 ```sh
-gvm init bash >> ~/.bashrc   # or ~/.zshrc
-source ~/.bashrc
+gvm init zsh --install       # or bash/fish
+source ~/.zshrc
 ```
 
 ## Moving gvm

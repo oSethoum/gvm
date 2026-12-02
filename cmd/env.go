@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -23,16 +25,29 @@ var envCmd = &cobra.Command{
 		gopath := paths.GopathDir(v)
 		gobin := gopath + string(os.PathSeparator) + "bin"
 		modcache := paths.ModCacheDir()
-		if os.Getenv("GOOS") == "windows" || (len(os.Args) > 0) {
-			// print shell-agnostic KEY=VALUE
-		}
-		fmt.Printf("GOROOT=%s\n", goroot)
-		fmt.Printf("GOPATH=%s\n", gopath)
-		fmt.Printf("GOBIN=%s\n", gobin)
-		fmt.Printf("GOMODCACHE=%s\n", modcache)
+		// Include the current PATH so eval'ing this output keeps the rest of
+		// the environment intact while prepending the active Go binaries.
+		pathValue := strings.Join([]string{
+			goroot + string(os.PathSeparator) + "bin",
+			gobin,
+			os.Getenv("PATH"),
+		}, string(os.PathListSeparator))
+		fmt.Printf("GOROOT=%s\n", envValue(goroot))
+		fmt.Printf("GOPATH=%s\n", envValue(gopath))
+		fmt.Printf("GOBIN=%s\n", envValue(gobin))
+		fmt.Printf("GOMODCACHE=%s\n", envValue(modcache))
 		fmt.Printf("GOTOOLCHAIN=local\n")
-		fmt.Printf("PATH=%s%s%s\n", goroot+string(os.PathSeparator)+"bin", string(os.PathListSeparator), gobin)
+		fmt.Printf("PATH=%s\n", envValue(pathValue))
 	},
+}
+
+// envValue quotes values for POSIX shells so the output can be eval'ed safely.
+// Windows consumes KEY=VALUE lines directly, so values stay unquoted there.
+func envValue(s string) string {
+	if runtime.GOOS == "windows" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func init() {
