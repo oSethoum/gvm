@@ -42,13 +42,20 @@ func ApplyEnv(v string) error {
 	for k, val := range pairs {
 		setUserEnv(k, val)
 	}
-	// ensure shims on user PATH
+	// ensure shims, GOROOT/bin, and GOBIN on user PATH
+	gorootBin := filepath.Join(goroot, "bin")
 	cur := UserEnv("PATH")
-	if !pathListContains(cur, shims, ';') {
-		newPath := shims
-		if cur != "" {
-			newPath = shims + ";" + cur
+	newPath := cur
+	for _, dir := range []string{gobin, gorootBin, shims} {
+		if !pathListContains(newPath, dir, ';') {
+			if newPath == "" {
+				newPath = dir
+			} else {
+				newPath = dir + ";" + newPath
+			}
 		}
+	}
+	if newPath != cur {
 		setUserEnv("PATH", newPath)
 	}
 	return nil
@@ -90,15 +97,20 @@ func Snippet(sh string) string {
 $env:GVM_ROOT = "%s"
 $env:PATH = "%s;" + $env:PATH
 $gvmBin = if (Get-Command gvm.exe -ErrorAction SilentlyContinue) { (Get-Command gvm.exe).Source } else { "gvm" }
+function __gvm_load_env {
+    $env:GOROOT = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOROOT=' }) -replace '^GOROOT=',''
+    $env:GOPATH = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOPATH=' }) -replace '^GOPATH=',''
+    $env:GOBIN = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOBIN=' }) -replace '^GOBIN=',''
+    $env:GOMODCACHE = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOMODCACHE=' }) -replace '^GOMODCACHE=',''
+    $env:GOTOOLCHAIN = "local"
+    $gorootBin = "$env:GOROOT\bin"
+    $env:PATH = "$gorootBin;$env:GOBIN;$env:GVM_ROOT\shims;" + $env:PATH
+}
+if (Get-Command gvm -ErrorAction SilentlyContinue) { __gvm_load_env }
 function gvm {
     & $gvmBin @args
     if ($LASTEXITCODE -eq 0 -and ($args -contains "use" -or $args -contains "install")) {
-        $env:GOROOT = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOROOT=' }) -replace '^GOROOT=',''
-        $env:GOPATH = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOPATH=' }) -replace '^GOPATH=',''
-        $env:GOBIN = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOBIN=' }) -replace '^GOBIN=',''
-        $env:GOMODCACHE = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOMODCACHE=' }) -replace '^GOMODCACHE=',''
-        $env:GOTOOLCHAIN = "local"
-        $env:PATH = "$env:GOBIN;$env:GVM_ROOT\shims;" + $env:PATH
+        __gvm_load_env
     }
 }
 %s
@@ -130,6 +142,30 @@ gvm() {
 set -gx GVM_ROOT "%s"
 if not contains -- "$GVM_ROOT/shims" $PATH
     set -gx PATH "$GVM_ROOT/shims" $PATH
+end
+function __gvm_load_env
+    for line in (command gvm env 2>/dev/null)
+        set -l kv (string split -m 1 = -- $line)
+        if test (count $kv) -eq 2
+            if test $kv[1] = PATH
+                set -gx PATH (string split : -- $kv[2])
+            else
+                set -gx $kv[1] $kv[2]
+            end
+        end
+    end
+end
+if type -q gvm
+    __gvm_load_env
+end
+function gvm
+    command gvm $argv
+    set -l _gvm_status $status
+    if contains -- $argv[1] use install
+        and test $_gvm_status -eq 0
+        __gvm_load_env
+    end
+    return $_gvm_status
 end
 %s
 `, snippetStart, root, snippetEnd)

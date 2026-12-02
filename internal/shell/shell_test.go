@@ -127,3 +127,42 @@ func TestDetectShell(t *testing.T) {
 func pathsRootForTest(home string) string {
 	return filepath.Join(home, ".gvm")
 }
+
+func TestSnippetFishLoadsEnv(t *testing.T) {
+	s := Snippet("fish")
+	if !strings.Contains(s, "__gvm_load_env") {
+		t.Fatalf("fish snippet missing env loader:\n%s", s)
+	}
+	if !strings.Contains(s, "command gvm env") {
+		t.Fatalf("fish snippet missing gvm env call:\n%s", s)
+	}
+	if !strings.Contains(s, "use install") {
+		t.Fatalf("fish snippet missing use/install wrapper:\n%s", s)
+	}
+	if !strings.Contains(s, "string split : -- $kv[2]") {
+		t.Fatalf("fish snippet missing PATH split:\n%s", s)
+	}
+}
+
+func TestSnippetPowerShellLoadsEnv(t *testing.T) {
+	s := Snippet("powershell")
+	if !strings.Contains(s, "GOBIN") {
+		t.Fatalf("powershell snippet missing GOBIN:\n%s", s)
+	}
+	if !strings.Contains(s, "GOROOT\\bin") {
+		t.Fatalf("powershell snippet missing GOROOT\\bin in PATH:\n%s", s)
+	}
+	if !strings.Contains(s, "__gvm_load_env") {
+		t.Fatalf("powershell snippet missing env loader:\n%s", s)
+	}
+}
+
+func TestSnippetBashEvalsEnv(t *testing.T) {
+	s := Snippet("bash")
+	if !strings.Contains(s, "command gvm env") {
+		t.Fatalf("bash snippet missing gvm env eval:\n%s", s)
+	}
+	if !strings.Contains(s, "use*|install*") {
+		t.Fatalf("bash snippet missing use/install wrapper:\n%s", s)
+	}
+}
