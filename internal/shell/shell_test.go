@@ -77,10 +77,10 @@ func TestEnsureProfileKeepsExistingContent(t *testing.T) {
 	}
 }
 
-func TestEnsureProfileSkipsLegacySnippet(t *testing.T) {
+func TestEnsureProfileUpgradesLegacySnippet(t *testing.T) {
 	home := setupHome(t)
 	profile := filepath.Join(home, ".zshrc")
-	legacy := "# gvm\nexport GVM_ROOT=\"" + pathsRootForTest(home) + "\"\n"
+	legacy := "# gvm\nexport GVM_ROOT=\"" + pathsRootForTest(home) + "\"\nexport PATH=\"$GVM_ROOT/shims:$PATH\"\ngvm() {\n    \"$GVM_ROOT/bin/gvm\" \"$@\"\n    if [ $? -eq 0 ] && echo \"$*\" | grep -q \"use\"; then\n        eval $(\"$GVM_ROOT/bin/gvm\" env)\n    fi\n}\n"
 	if err := os.WriteFile(profile, []byte(legacy), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +92,15 @@ func TestEnsureProfileSkipsLegacySnippet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != legacy {
-		t.Fatalf("legacy profile was modified:\n%s", data)
+	text := string(data)
+	if !strings.Contains(text, snippetStart) {
+		t.Fatalf("upgraded profile missing snippet start:\n%s", text)
+	}
+	if strings.Count(text, "# gvm") != 1 {
+		t.Fatalf("expected one gvm marker block, got:\n%s", text)
+	}
+	if !strings.Contains(text, "command gvm env") {
+		t.Fatalf("upgraded profile missing env eval:\n%s", text)
 	}
 }
 

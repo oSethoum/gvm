@@ -42,11 +42,12 @@ func ApplyEnv(v string) error {
 	for k, val := range pairs {
 		setUserEnv(k, val)
 	}
-	// ensure shims, GOROOT/bin, and GOBIN on user PATH
+	// ensure shims, GVM bin, GOROOT/bin, and GOBIN on user PATH
 	gorootBin := filepath.Join(goroot, "bin")
+	gvmBin := filepath.Join(paths.Root(), "bin")
 	cur := UserEnv("PATH")
 	newPath := cur
-	for _, dir := range []string{gobin, gorootBin, shims} {
+	for _, dir := range []string{gobin, gorootBin, gvmBin, shims} {
 		if !pathListContains(newPath, dir, ';') {
 			if newPath == "" {
 				newPath = dir
@@ -95,7 +96,7 @@ func Snippet(sh string) string {
 		return fmt.Sprintf(`# gvm
 %s
 $env:GVM_ROOT = "%s"
-$env:PATH = "%s;" + $env:PATH
+$env:PATH = "$env:GVM_ROOT\bin;%s;" + $env:PATH
 $gvmBin = if (Get-Command gvm.exe -ErrorAction SilentlyContinue) { (Get-Command gvm.exe).Source } else { "gvm" }
 function __gvm_load_env {
     $env:GOROOT = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOROOT=' }) -replace '^GOROOT=',''
@@ -104,7 +105,7 @@ function __gvm_load_env {
     $env:GOMODCACHE = (& $gvmBin env 2>$null | Where-Object { $_ -match '^GOMODCACHE=' }) -replace '^GOMODCACHE=',''
     $env:GOTOOLCHAIN = "local"
     $gorootBin = "$env:GOROOT\bin"
-    $env:PATH = "$gorootBin;$env:GOBIN;$env:GVM_ROOT\shims;" + $env:PATH
+    $env:PATH = "$gorootBin;$env:GOBIN;$env:GVM_ROOT\bin;$env:GVM_ROOT\shims;" + $env:PATH
 }
 if (Get-Command gvm -ErrorAction SilentlyContinue) { __gvm_load_env }
 function gvm {
@@ -121,7 +122,7 @@ function gvm {
 export GVM_ROOT="%s"
 case ":$PATH:" in
     *":$GVM_ROOT/shims:"*) ;;
-    *) export PATH="$GVM_ROOT/shims:$PATH" ;;
+    *) export PATH="$GVM_ROOT/bin:$GVM_ROOT/shims:$PATH" ;;
 esac
 if command -v gvm >/dev/null 2>&1; then
     eval "$(command gvm env 2>/dev/null)"
@@ -140,6 +141,9 @@ gvm() {
 		return fmt.Sprintf(`# gvm
 %s
 set -gx GVM_ROOT "%s"
+if not contains -- "$GVM_ROOT/bin" $PATH
+    set -gx PATH "$GVM_ROOT/bin" $PATH
+end
 if not contains -- "$GVM_ROOT/shims" $PATH
     set -gx PATH "$GVM_ROOT/shims" $PATH
 end
@@ -199,8 +203,20 @@ func EnsureProfile(sh string) (string, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return profile, err
 	}
-	if hasSnippet(string(data)) {
+	content := string(data)
+	if strings.Contains(content, snippetStart) {
 		return profile, nil
+	}
+	if hasLegacySnippet(content) {
+		content = removeLegacySnippet(content)
+		if err := os.MkdirAll(filepath.Dir(profile), 0755); err != nil {
+			return profile, err
+		}
+		prefix := ""
+		if len(content) > 0 && !strings.HasSuffix(content, "\n") {
+			prefix = "\n"
+		}
+		return profile, os.WriteFile(profile, []byte(content+prefix+Snippet(sh)+"\n"), 0644)
 	}
 	if err := os.MkdirAll(filepath.Dir(profile), 0755); err != nil {
 		return profile, err
@@ -211,18 +227,67 @@ func EnsureProfile(sh string) (string, error) {
 	}
 	defer f.Close()
 	prefix := ""
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+	if len(content) > 0 && !strings.HasSuffix(content, "\n") {
 		prefix = "\n"
 	}
 	_, err = f.WriteString(prefix + Snippet(sh) + "\n")
 	return profile, err
 }
 
-func hasSnippet(data string) bool {
-	// snippetStart identifies the current format; "# gvm" is the legacy
-	// single-line marker written by older gvm versions.
-	return strings.Contains(data, snippetStart) || strings.Contains(data, "\n# gvm\n") ||
-		strings.HasPrefix(data, "# gvm\n")
+func hasLegacySnippet(data string) bool {
+	return strings.Contains(data, "\n# gvm\n") || strings.HasPrefix(data, "# gvm\n")
+}
+
+func removeLegacySnippet(data string) string {
+	lines := strings.Split(data, "\n")
+	out := make([]string, 0, len(lines))
+	removing := false
+	braceDepth := 0
+	sawFunc := false
+	for _, line := range lines {
+		if !removing {
+			if line == "# gvm" {
+				removing = true
+				braceDepth = 0
+				sawFunc = false
+				continue
+			}
+			out = append(out, line)
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(line, "gvm()") && strings.Contains(line, "{") {
+			sawFunc = true
+		}
+		if sawFunc {
+			braceDepth += strings.Count(line, "{")
+			braceDepth -= strings.Count(line, "}")
+			if braceDepth <= 0 {
+				removing = false
+			}
+			continue
+		}
+		// Legacy one-liners like: export PATH=...# gvm or simple export lines
+		if trimmed == "" ||
+			strings.HasPrefix(trimmed, "export GVM_ROOT=") ||
+			strings.HasPrefix(trimmed, "export PATH=") ||
+			strings.HasPrefix(trimmed, "set -gx GVM_ROOT") ||
+			strings.HasPrefix(trimmed, "set -gx PATH") ||
+			strings.HasPrefix(trimmed, "if not contains") ||
+			strings.HasPrefix(trimmed, "set -gx PATH \"$GVM_ROOT/shims\"") ||
+			strings.HasPrefix(trimmed, "end") {
+			continue
+		}
+		// reached unrelated content; stop removing
+		removing = false
+		out = append(out, line)
+	}
+	result := strings.Join(out, "\n")
+	// collapse excessive blank lines left behind
+	for strings.Contains(result, "\n\n\n") {
+		result = strings.ReplaceAll(result, "\n\n\n", "\n\n")
+	}
+	return strings.TrimRight(result, "\n") + "\n"
 }
 
 func ProfileHint(sh string) string {
