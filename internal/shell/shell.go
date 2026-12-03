@@ -125,13 +125,15 @@ case ":$PATH:" in
     *) export PATH="$GVM_ROOT/bin:$GVM_ROOT/shims:$PATH" ;;
 esac
 if command -v gvm >/dev/null 2>&1; then
+    set -a
     eval "$(command gvm env 2>/dev/null)"
+    set +a
 fi
 gvm() {
     command gvm "$@"
     local _gvm_status=$?
     case "$*" in
-        use*|install*) [ "$_gvm_status" -eq 0 ] && eval "$(command gvm env 2>/dev/null)" ;;
+        use*|install*) [ "$_gvm_status" -eq 0 ] && { set -a; eval "$(command gvm env 2>/dev/null)"; set +a; } ;;
     esac
     return "$_gvm_status"
 }
@@ -204,8 +206,15 @@ func EnsureProfile(sh string) (string, error) {
 		return profile, err
 	}
 	content := string(data)
-	if strings.Contains(content, snippetStart) {
-		return profile, nil
+	if strings.Contains(content, snippetStart) && strings.Contains(content, snippetEnd) {
+		updated := replaceMarkedSnippet(content, Snippet(sh))
+		if updated == content {
+			return profile, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(profile), 0755); err != nil {
+			return profile, err
+		}
+		return profile, os.WriteFile(profile, []byte(updated), 0644)
 	}
 	if hasLegacySnippet(content) {
 		content = removeLegacySnippet(content)
@@ -232,6 +241,41 @@ func EnsureProfile(sh string) (string, error) {
 	}
 	_, err = f.WriteString(prefix + Snippet(sh) + "\n")
 	return profile, err
+}
+
+func replaceMarkedSnippet(content, snippet string) string {
+	start := strings.Index(content, snippetStart)
+	end := strings.Index(content, snippetEnd)
+	if start < 0 || end < 0 || end < start {
+		return content
+	}
+	end += len(snippetEnd)
+	// include trailing newline after end marker if present
+	if end < len(content) && content[end] == '\n' {
+		end++
+	}
+	// include the "# gvm" line immediately before the start marker if present
+	lineStart := strings.LastIndex(content[:start], "\n")
+	blockStart := 0
+	if lineStart >= 0 {
+		line := content[lineStart+1 : start]
+		if strings.TrimSpace(line) == "# gvm" {
+			blockStart = lineStart + 1
+		} else {
+			blockStart = start
+		}
+	} else {
+		if strings.TrimSpace(content[:start]) == "# gvm" {
+			blockStart = 0
+		} else {
+			blockStart = start
+		}
+	}
+	replacement := snippet
+	if !strings.HasSuffix(replacement, "\n") {
+		replacement += "\n"
+	}
+	return content[:blockStart] + replacement + content[end:]
 }
 
 func hasLegacySnippet(data string) bool {
