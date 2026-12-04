@@ -222,6 +222,20 @@ var installCmd = &cobra.Command{
 
 func resolveWin7(chosen string, vs []remote.GoVersion) (remote.GoVersion, bool) {
 	chosen = version.Normalize(chosen)
+	if version.DistVersion(chosen) == "latest" {
+		var best remote.GoVersion
+		have := false
+		for _, v := range vs {
+			if !have || version.Compare(version.Normalize(v.Version), version.Normalize(best.Version)) > 0 {
+				best = v
+				have = true
+			}
+		}
+		if !have {
+			return remote.GoVersion{}, false
+		}
+		return best, true
+	}
 	// exact
 	for _, v := range vs {
 		if version.Normalize(v.Version) == chosen {

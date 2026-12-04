@@ -1,8 +1,8 @@
 package tui
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/bubbles/list"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -24,6 +24,7 @@ type menuModel struct {
 func newMenuModel() menuModel {
 	items := []list.Item{
 		menuItem{"install", "Install a Go version (official or win7@<ver>)"},
+		menuItem{"install legacy", "Install a legacy Windows version (win7 latest)"},
 		menuItem{"use", "Switch active Go version"},
 		menuItem{"list", "List installed/available versions"},
 		menuItem{"uninstall", "Uninstall a Go version"},
