@@ -22,8 +22,11 @@ func Extract(archivePath, destDir string) error {
 func strip(p string) string {
 	p = filepath.ToSlash(p)
 	parts := strings.SplitN(p, "/", 2)
-	if len(parts) == 2 && parts[0] == "go" {
-		return parts[1]
+	if len(parts) == 2 {
+		switch parts[0] {
+		case "go", "go-legacy-win7":
+			return parts[1]
+		}
 	}
 	return p
 }

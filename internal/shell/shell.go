@@ -278,6 +278,64 @@ func replaceMarkedSnippet(content, snippet string) string {
 	return content[:blockStart] + replacement + content[end:]
 }
 
+// RemoveProfile removes the gvm snippet from sh's profile. It returns the profile path and whether it changed.
+func RemoveProfile(sh string) (string, bool, error) {
+	profile := ProfileHint(sh)
+	if profile == "" {
+		return "", false, fmt.Errorf("unsupported shell %q", sh)
+	}
+	data, err := os.ReadFile(profile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return profile, false, nil
+		}
+		return profile, false, err
+	}
+	content := string(data)
+	updated := removeGvmSnippet(content)
+	if updated == content {
+		return profile, false, nil
+	}
+	if strings.TrimSpace(updated) == "" {
+		if err := os.Remove(profile); err != nil {
+			return profile, false, err
+		}
+		return profile, true, nil
+	}
+	return profile, true, os.WriteFile(profile, []byte(updated), 0644)
+}
+
+func removeGvmSnippet(content string) string {
+	if strings.Contains(content, snippetStart) && strings.Contains(content, snippetEnd) {
+		start := strings.Index(content, snippetStart)
+		end := strings.Index(content, snippetEnd)
+		if start >= 0 && end >= start {
+			end += len(snippetEnd)
+			if end < len(content) && content[end] == '\n' {
+				end++
+			}
+			lineStart := strings.LastIndex(content[:start], "\n")
+			blockStart := start
+			if lineStart >= 0 {
+				line := content[lineStart+1 : start]
+				if strings.TrimSpace(line) == "# gvm" {
+					blockStart = lineStart + 1
+				}
+			} else if strings.TrimSpace(content[:start]) == "# gvm" {
+				blockStart = 0
+			}
+			content = content[:blockStart] + content[end:]
+		}
+	}
+	if hasLegacySnippet(content) {
+		content = removeLegacySnippet(content)
+	}
+	for strings.Contains(content, "\n\n\n") {
+		content = strings.ReplaceAll(content, "\n\n\n", "\n\n")
+	}
+	return content
+}
+
 func hasLegacySnippet(data string) bool {
 	return strings.Contains(data, "\n# gvm\n") || strings.HasPrefix(data, "# gvm\n")
 }
@@ -352,4 +410,41 @@ func ProfileHint(sh string) string {
 func osHome() string {
 	h, _ := os.UserHomeDir()
 	return h
+}
+
+// ClearUserEnv removes a user-scope environment variable on Windows.
+func ClearUserEnv(key string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	cmd := exec.Command("powershell", "-NoProfile", "-Command",
+		fmt.Sprintf("[Environment]::SetEnvironmentVariable(%s,$null,'User')", psQuote(key)))
+	return cmd.Run()
+}
+
+// RemoveFromUserPath removes an entry from the user-scope PATH on Windows.
+func RemoveFromUserPath(entry string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	cur := UserEnv("PATH")
+	parts := strings.Split(cur, ";")
+	out := make([]string, 0, len(parts))
+	changed := false
+	for _, p := range parts {
+		pt := strings.TrimSpace(strings.Trim(p, `"'`))
+		if pt == "" {
+			continue
+		}
+		if strings.EqualFold(pt, entry) {
+			changed = true
+			continue
+		}
+		out = append(out, p)
+	}
+	if !changed {
+		return nil
+	}
+	setUserEnv("PATH", strings.Join(out, ";"))
+	return nil
 }

@@ -110,7 +110,7 @@ var listCmd = &cobra.Command{
 
 		var vs []remote.GoVersion
 		err := tui.RunSpinner("Fetching available versions...", func() error {
-			v, e := remote.Fetch(false)
+			v, e := remote.FetchAll(false)
 			vs = v
 			return e
 		})

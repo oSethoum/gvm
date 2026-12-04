@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -59,9 +60,15 @@ var useCmd = &cobra.Command{
 			chosen = sel
 		}
 		// resolve partial against installed
-		resolved, ok := version.MatchLatest(chosen, installed)
-		if !ok {
-			resolved = chosen
+		resolved := chosen
+		if version.DistOf(chosen) == "win7" {
+			if r, ok := resolveWin7Installed(chosen, installed); ok {
+				resolved = r
+			}
+		} else {
+			if r, ok := version.MatchLatest(chosen, installed); ok {
+				resolved = r
+			}
 		}
 		// validate installed
 		found := false
@@ -85,6 +92,32 @@ var useCmd = &cobra.Command{
 		fmt.Println("Restart terminals/IDEs for PATH changes to take effect.")
 		return nil
 	},
+}
+
+func resolveWin7Installed(chosen string, installed []string) (string, bool) {
+	chosen = version.Normalize(chosen)
+	for _, v := range installed {
+		if version.Normalize(v) == chosen {
+			return v, true
+		}
+	}
+	want := version.DistVersion(chosen)
+	best := ""
+	for _, v := range installed {
+		if version.DistOf(v) != "win7" {
+			continue
+		}
+		dv := version.DistVersion(version.Normalize(v))
+		if dv == want || strings.HasPrefix(dv, want+".") || strings.HasPrefix(dv, want+"-") {
+			if best == "" || version.Compare(v, best) > 0 {
+				best = v
+			}
+		}
+	}
+	if best != "" {
+		return best, true
+	}
+	return "", false
 }
 
 func init() {

@@ -19,7 +19,7 @@ var availableCmd = &cobra.Command{
 		paths.EnsureDirs()
 		var vs []remote.GoVersion
 		err := tui.RunSpinner("Fetching...", func() error {
-			v, e := remote.Fetch(false)
+			v, e := remote.FetchAll(false)
 			vs = v
 			return e
 		})

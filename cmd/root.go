@@ -25,11 +25,12 @@ var rootCmd = &cobra.Command{
 		if sel == "" || sel == "quit" {
 			return
 		}
-		// sub-command args
-		if sel == "init" || sel == "install" || sel == "use" || sel == "uninstall" {
-			// let cobra handle; re-run with selected command
+		switch sel {
+		case "cache":
+			cmd.SetArgs([]string{"cache", "clear"})
+		default:
+			cmd.SetArgs([]string{sel})
 		}
-		cmd.SetArgs([]string{sel})
 		_ = cmd.Execute()
 	},
 }

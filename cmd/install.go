@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
@@ -33,14 +34,13 @@ var installCmd = &cobra.Command{
 		if len(args) == 0 {
 			var vs []remote.GoVersion
 			err := tui.RunSpinner("Fetching versions...", func() error {
-				v, e := remote.Fetch(false)
+				v, e := remote.FetchAll(false)
 				vs = v
 				return e
 			})
 			if err != nil {
 				return err
 			}
-			// installed set
 			entries, _ := os.ReadDir(paths.VersionsDir())
 			installed := map[string]bool{}
 			for _, e := range entries {
@@ -60,7 +60,11 @@ var installCmd = &cobra.Command{
 				if installed[ver] || installed[v.Version] {
 					continue
 				}
-				items = append(items, tui.VersionListItem{Version: ver, Status: "available"})
+				status := "available"
+				if version.DistOf(ver) == "win7" {
+					status = "win7"
+				}
+				items = append(items, tui.VersionListItem{Version: ver, Status: status})
 			}
 			sel, err := tui.RunVersionList(items)
 			if err != nil {
@@ -74,42 +78,60 @@ var installCmd = &cobra.Command{
 			chosen = version.Normalize(args[0])
 		}
 
-		// resolve partial
-		vs, err := remote.Fetch(false)
-		if err != nil {
-			return err
-		}
-		var candidates []string
-		for _, v := range vs {
-			if !v.Stable && !installPre && !cfg.PreRelease {
-				continue
+		// resolve and find remote entry
+		var (
+			rv    remote.GoVersion
+			ver   string
+			found bool
+		)
+		if version.DistOf(chosen) == "win7" {
+			var vs []remote.GoVersion
+			err := tui.RunSpinner("Fetching win7 versions...", func() error {
+				v, e := remote.FetchWin7(false)
+				vs = v
+				return e
+			})
+			if err != nil {
+				return err
 			}
-			candidates = append(candidates, version.Normalize(v.Version))
-		}
-		resolved, ok := version.MatchLatest(chosen, candidates)
-		if !ok {
-			// maybe chosen is full version present
-			resolved = chosen
-		}
-		// find remote entry
-		var rv remote.GoVersion
-		found := false
-		for _, v := range vs {
-			if version.Normalize(v.Version) == resolved {
-				rv = v
-				found = true
-				break
+			rv, found = resolveWin7(chosen, vs)
+			if !found {
+				return fmt.Errorf("version %s not found", chosen)
 			}
-		}
-		if !found {
-			return fmt.Errorf("version %s not found", chosen)
+			ver = version.Normalize(rv.Version)
+		} else {
+			vs, err := remote.Fetch(false)
+			if err != nil {
+				return err
+			}
+			var candidates []string
+			for _, v := range vs {
+				if !v.Stable && !installPre && !cfg.PreRelease {
+					continue
+				}
+				candidates = append(candidates, version.Normalize(v.Version))
+			}
+			resolved, ok := version.MatchLatest(chosen, candidates)
+			if !ok {
+				resolved = chosen
+			}
+			for _, v := range vs {
+				if version.Normalize(v.Version) == resolved {
+					rv = v
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("version %s not found", chosen)
+			}
+			ver = version.Normalize(rv.Version)
 		}
 		af, ok := remote.ArchiveFor(rv)
 		if !ok {
-			return fmt.Errorf("no archive for %s/%s", "current os/arch", resolved)
+			return fmt.Errorf("no archive for %s/%s", "current os/arch", ver)
 		}
 
-		ver := version.Normalize(rv.Version)
 		dest := paths.VersionDir(ver)
 		if _, err := os.Stat(dest); err == nil {
 			// already installed
@@ -125,7 +147,10 @@ var installCmd = &cobra.Command{
 			os.RemoveAll(dest)
 		}
 
-		url := install.MirrorURL(af.Filename)
+		url := af.URL
+		if url == "" {
+			url = install.MirrorURL(af.Filename)
+		}
 		cacheFile := filepath.Join(paths.CacheDir(), af.Filename)
 		fmt.Printf("Installing %s...\n", ver)
 		fi, _ := os.Stdout.Stat()
@@ -193,6 +218,34 @@ var installCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func resolveWin7(chosen string, vs []remote.GoVersion) (remote.GoVersion, bool) {
+	chosen = version.Normalize(chosen)
+	// exact
+	for _, v := range vs {
+		if version.Normalize(v.Version) == chosen {
+			return v, true
+		}
+	}
+	// try matching by dist version (e.g. win7@1.27.4 -> latest win7-1.27.4-*)
+	want := version.DistVersion(chosen)
+	var best remote.GoVersion
+	have := false
+	for _, v := range vs {
+		ver := version.Normalize(v.Version)
+		dv := version.DistVersion(ver)
+		if dv == want || strings.HasPrefix(dv, want+".") || strings.HasPrefix(dv, want+"-") {
+			if !have || version.Compare(ver, best.Version) > 0 {
+				best = v
+				have = true
+			}
+		}
+	}
+	if have {
+		return best, true
+	}
+	return remote.GoVersion{}, false
 }
 
 func init() {

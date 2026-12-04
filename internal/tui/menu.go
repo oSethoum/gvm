@@ -23,16 +23,18 @@ type menuModel struct {
 
 func newMenuModel() menuModel {
 	items := []list.Item{
-		menuItem{"install", "Install a Go version"},
+		menuItem{"install", "Install a Go version (official or win7@<ver>)"},
 		menuItem{"use", "Switch active Go version"},
 		menuItem{"list", "List installed/available versions"},
 		menuItem{"uninstall", "Uninstall a Go version"},
 		menuItem{"current", "Show active version"},
 		menuItem{"available", "List available versions (remote)"},
+		menuItem{"cache", "Clear download/cache data"},
 		menuItem{"env", "Print environment variables"},
 		menuItem{"move", "Move gvm to a new directory"},
 		menuItem{"init", "Shell integration snippet"},
 		menuItem{"doctor", "Diagnose setup"},
+		menuItem{"purge", "Uninstall gvm and remove GVM_ROOT"},
 		menuItem{"quit", "Exit"},
 	}
 	l := list.New(items, list.NewDefaultDelegate(), 40, 14)
