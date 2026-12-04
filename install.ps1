@@ -3,14 +3,32 @@ $repo = "oSethoum/gvm"
 $installDir = if ($env:GVM_INSTALL_DIR) { $env:GVM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "gvm\bin" }
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
-$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
-$tag = $release.tag_name
+function Get-LatestGvmTag {
+  param($Repo)
+  if ($env:GVM_VERSION) { return $env:GVM_VERSION }
+  try {
+    $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+    if ($release.tag_name) { return $release.tag_name }
+  } catch {}
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 5 -Uri "https://github.com/$Repo/releases/latest"
+    $uri = $null
+    try { $uri = $r.BaseResponse.RequestMessage.RequestUri.AbsoluteUri } catch {}
+    if (-not $uri) { try { $uri = $r.BaseResponse.ResponseUri.AbsoluteUri } catch {} }
+    if (-not $uri) { $uri = $r.Headers.Location }
+    if ($uri -match '/tag/([^/]+)$') { return $Matches[1] }
+  } catch {}
+  return $null
+}
+
+$tag = Get-LatestGvmTag -Repo $repo
+if (-not $tag) { throw "Could not determine latest gvm release. Check internet/GitHub access, or set GVM_VERSION (e.g. v0.1.13) and rerun." }
 $arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
-$asset = $release.assets | Where-Object { $_.name -match "windows_${arch}\.zip" } | Select-Object -First 1
-if (-not $asset) { throw "No asset found for windows/$arch" }
+$assetName = "gvm_$($tag.TrimStart('v'))_windows_${arch}.zip"
+$url = "https://github.com/$repo/releases/download/$tag/$assetName"
 
 $tmp = Join-Path $env:TEMP "gvm.zip"
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp
+Invoke-WebRequest -Uri $url -OutFile $tmp
 Expand-Archive -Path $tmp -DestinationPath $installDir -Force
 Remove-Item $tmp
 
@@ -45,4 +63,5 @@ if (-not ($userPath -split ';' | Where-Object { $_ -eq '%GOBIN%' })) {
 }
 
 Write-Host "Installed gvm $tag to $installDir\gvm.exe"
+Write-Host "Tip: you can set GVM_VERSION to install a specific version."
 Write-Host "gvm is ready in this terminal. For other terminals, restart or run: `$env:PATH = '$installDir;' + `$env:PATH"
