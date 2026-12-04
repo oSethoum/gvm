@@ -22,6 +22,7 @@ import (
 
 var installPre bool
 var installDefault bool
+var installDist string
 
 var installCmd = &cobra.Command{
 	Use:   "install [version]",
@@ -30,16 +31,29 @@ var installCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := config.Load()
 		paths.EnsureDirs()
+		source := installDist
+		if source == "" {
+			source = "go"
+		}
 		var chosen string
 		if len(args) == 0 {
 			var vs []remote.GoVersion
-			err := tui.RunSpinner("Fetching versions...", func() error {
-				v, e := remote.FetchAll(false)
-				vs = v
-				return e
-			})
-			if err != nil {
-				return err
+			var fetchErr error
+			if source == "win7" {
+				fetchErr = tui.RunSpinner("Fetching win7 versions...", func() error {
+					v, e := remote.FetchWin7(false)
+					vs = v
+					return e
+				})
+			} else {
+				fetchErr = tui.RunSpinner("Fetching versions...", func() error {
+					v, e := remote.FetchAll(false)
+					vs = v
+					return e
+				})
+			}
+			if fetchErr != nil {
+				return fetchErr
 			}
 			entries, _ := os.ReadDir(paths.VersionsDir())
 			installed := map[string]bool{}
@@ -265,5 +279,6 @@ func resolveWin7(chosen string, vs []remote.GoVersion) (remote.GoVersion, bool) 
 func init() {
 	installCmd.Flags().BoolVar(&installPre, "pre", false, "include pre-release versions")
 	installCmd.Flags().BoolVar(&installDefault, "default", false, "set as active after install")
+	installCmd.Flags().StringVar(&installDist, "dist", "go", "distribution: go (official) or win7 (legacy Windows)")
 	rootCmd.AddCommand(installCmd)
 }

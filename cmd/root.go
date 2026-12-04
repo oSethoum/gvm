@@ -29,7 +29,7 @@ var rootCmd = &cobra.Command{
 		case "cache":
 			cmd.SetArgs([]string{"cache", "clear"})
 		case "install legacy":
-			cmd.SetArgs([]string{"install", "win7@latest"})
+			cmd.SetArgs([]string{"install", "--dist", "win7"})
 		default:
 			cmd.SetArgs([]string{sel})
 		}
